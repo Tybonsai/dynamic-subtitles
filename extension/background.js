@@ -6,6 +6,8 @@
  * subtitle chunks straight into the active video tab as soon as each chunk finishes.
  */
 
+importScripts("shared-library.js");
+
 const BRIDGE_BASE = "http://127.0.0.1:48721";
 
 // tabId -> { jobId, videoId, targetLang, targetLangName, timerId, lastCompletedChunks }
@@ -420,6 +422,42 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           .catch(() => {});
         setBadge(tabId, (data.entry.target_lang || "OK").toUpperCase().slice(0, 3), "#10b981");
         sendResponse({ ok: true, data });
+      })
+      .catch((err) => sendResponse({ ok: false, error: String(err.message || err) }));
+    return true;
+  }
+
+  if (msg.type === "GET_SHARED_CATALOG") {
+    getSharedEntries()
+      .then((entries) => sendResponse({ ok: true, data: { entries } }))
+      .catch((err) => sendResponse({ ok: false, error: String(err.message || err) }));
+    return true;
+  }
+
+  if (msg.type === "GET_SHARED_SRT") {
+    loadSharedSrt(msg.entryId)
+      .then((data) => sendResponse({ ok: true, data }))
+      .catch((err) => sendResponse({ ok: false, error: String(err.message || err) }));
+    return true;
+  }
+
+  if (msg.type === "LOAD_SHARED_ENTRY") {
+    const { tabId, videoId, entryId } = msg;
+    loadSharedCues(entryId)
+      .then(async ({ entry, cues }) => {
+        const attached = await chrome.tabs.sendMessage(tabId, {
+          type: "ATTACH_SUBTITLES",
+          videoId,
+          cues,
+          label: `${entry.target_lang_name} (Shared)`,
+          lang: entry.target_lang,
+          entryId: entry.id,
+        });
+        if (!attached || !attached.ok) {
+          throw new Error((attached && attached.error) || "No video found on this tab.");
+        }
+        setBadge(tabId, (entry.target_lang || "OK").toUpperCase().slice(0, 3), "#10b981");
+        sendResponse({ ok: true, data: { entry } });
       })
       .catch((err) => sendResponse({ ok: false, error: String(err.message || err) }));
     return true;

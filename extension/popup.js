@@ -28,6 +28,8 @@ let bridgeHealth = null;
 let selectedTrackId = null;
 let uploadedFileTrack = null; // { name, content, format }
 let libraryEntries = [];
+let sharedEntries = []; // entries from the public transcripts repository
+let sharedError = "";
 let jobPollTimer = null;
 let isJobRunning = false;
 let userEditedTitle = false;
@@ -59,6 +61,16 @@ function bridgeRequest(path, method = "GET", body = undefined) {
         resolve(resp.data);
       }
     );
+  });
+}
+
+function backgroundRequest(msg) {
+  return new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage(msg, (resp) => {
+      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+      else if (!resp || !resp.ok) reject(new Error((resp && resp.error) || "Request failed"));
+      else resolve(resp.data);
+    });
   });
 }
 
@@ -115,6 +127,7 @@ async function init() {
 
   await Promise.all([refreshBridgeHealth(), populateLanguages(), refreshPageState()]);
   await Promise.all([refreshLibrary(), checkRepoMatches(), checkActiveJob(), refreshPrimeSeason(), checkActiveSeasonBatch()]);
+  await refreshSharedLibrary();
 }
 
 function bindTabs() {
@@ -131,7 +144,10 @@ function bindTabs() {
 }
 
 function bindControls() {
-  $("rescanBtn").addEventListener("click", () => refreshPageState());
+  $("rescanBtn").addEventListener("click", async () => {
+    await refreshPageState();
+    renderSharedMatches();
+  });
   $("clearTracksBtn").addEventListener("click", async () => {
     uploadedFileTrack = null;
     selectedTrackId = null;
@@ -310,7 +326,8 @@ async function refreshBridgeHealth() {
     text.textContent = "Server Offline";
     banner.className = "banner banner-err";
     banner.innerHTML =
-      `Local bridge server isn't running on <strong>127.0.0.1:48721</strong>. Start it from your repository:` +
+      `Shared subtitles still work, but translating new ones needs the local bridge server ` +
+      `(<strong>127.0.0.1:48721</strong>). Start it from your repository:` +
       `<code>python -m server.server</code>`;
   }
 }
@@ -745,20 +762,22 @@ function renderJobProgress(job) {
 // ---------------------------------------------------------------------------
 async function refreshLibrary() {
   if (!bridgeHealth) {
-    $("libraryList").innerHTML = `<div class="empty-state">Start the local bridge server to browse your translation repository.</div>`;
+    renderLibrary();
     return;
   }
   try {
     const data = await bridgeRequest("/api/catalog");
     libraryEntries = (data && data.entries) || [];
-    $("libCount").textContent = String(libraryEntries.length);
     renderLibrary();
+    renderSharedMatches();
   } catch (_) {}
 }
 
 function renderLibrary() {
   const q = ($("librarySearch").value || "").trim().toLowerCase();
-  const filtered = libraryEntries.filter((e) => {
+  const allEntries = [...libraryEntries, ...getSharedOnlyEntries()];
+  $("libCount").textContent = String(allEntries.length);
+  const filtered = allEntries.filter((e) => {
     if (!q) return true;
     const hay = `${e.title} ${e.episode_info} ${e.target_lang_name} ${e.target_lang} ${e.platform}`.toLowerCase();
     return hay.includes(q);
@@ -766,12 +785,22 @@ function renderLibrary() {
 
   const list = $("libraryList");
   if (filtered.length === 0) {
-    list.innerHTML = `<div class="empty-state">${libraryEntries.length === 0 ? "Your translation repository is empty.<br/>Translate your first video on the 'This Page' tab!" : "No matching translations."}</div>`;
+    const emptyText =
+      allEntries.length > 0
+        ? "No matching translations."
+        : sharedError
+          ? `Could not reach the shared library: ${escapeHtml(sharedError)}`
+          : "No subtitles yet.<br/>Translate your first video on the 'This Page' tab!";
+    list.innerHTML = `<div class="empty-state">${emptyText}</div>`;
     return;
   }
 
   list.innerHTML = "";
   for (const e of filtered) {
+    if (e.shared) {
+      list.appendChild(createSharedRow(e));
+      continue;
+    }
     const div = document.createElement("div");
     div.className = "lib-item";
     const epHtml = e.episode_info
@@ -817,6 +846,83 @@ function loadRepoEntryOntoVideo(entryId) {
       }
     }
   );
+}
+
+// ---------------------------------------------------------------------------
+// Shared Library (public GitHub repository, works without the bridge)
+// ---------------------------------------------------------------------------
+async function refreshSharedLibrary() {
+  try {
+    const data = await backgroundRequest({ type: "GET_SHARED_CATALOG" });
+    sharedEntries = data.entries.map((e) => ({ ...e, shared: true }));
+    sharedError = "";
+  } catch (err) {
+    sharedEntries = [];
+    sharedError = String(err.message || err);
+  }
+  renderLibrary();
+  renderSharedMatches();
+}
+
+function getSharedOnlyEntries() {
+  const localIds = new Set(libraryEntries.map((e) => e.id));
+  return sharedEntries.filter((e) => !localIds.has(e.id));
+}
+
+function renderSharedMatches() {
+  const mediaId = pageState?.meta?.media_id;
+  const matches = mediaId ? getSharedOnlyEntries().filter((e) => e.media_id === mediaId) : [];
+  $("sharedMatchCard").classList.toggle("hidden", matches.length === 0);
+  $("sharedMatchList").replaceChildren(...matches.map(createSharedRow));
+}
+
+function createSharedRow(e) {
+  const row = document.createElement("div");
+  row.className = "lib-item";
+  const epHtml = e.episode_info ? `<div class="lib-episode">${escapeHtml(e.episode_info)}</div>` : "";
+  row.innerHTML = `
+    <div class="lib-info">
+      <div class="lib-title" title="${escapeHtml(e.title)}">${escapeHtml(e.title)}</div>
+      ${epHtml}
+      <div class="lib-meta">${escapeHtml(e.target_lang_name)} (${escapeHtml(e.target_lang)}) • ${escapeHtml(e.cue_count)} cues • Shared</div>
+    </div>
+    <div class="lib-actions">
+      <button class="btn btn-xs btn-primary" data-act="play">Play</button>
+      <button class="btn btn-xs" data-act="srt" title="Download SRT">SRT</button>
+    </div>
+  `;
+  row.querySelector('[data-act="play"]').addEventListener("click", () => loadSharedEntryOntoVideo(e.id));
+  row.querySelector('[data-act="srt"]').addEventListener("click", () => downloadSharedSrt(e.id));
+  return row;
+}
+
+async function loadSharedEntryOntoVideo(entryId) {
+  try {
+    const data = await backgroundRequest({
+      type: "LOAD_SHARED_ENTRY",
+      tabId: currentTab.id,
+      videoId: $("videoSelect").value || null,
+      entryId,
+    });
+    showToast(`Loaded shared ${data.entry.target_lang_name} subtitles onto video!`, "ok");
+    await refreshPageState();
+  } catch (err) {
+    showToast(String(err.message || err), "err");
+  }
+}
+
+async function downloadSharedSrt(entryId) {
+  try {
+    const { filename, content } = await backgroundRequest({ type: "GET_SHARED_SRT", entryId });
+    const url = URL.createObjectURL(new Blob([content], { type: "application/x-subrip" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (err) {
+    showToast(String(err.message || err), "err");
+  }
 }
 
 // ---------------------------------------------------------------------------

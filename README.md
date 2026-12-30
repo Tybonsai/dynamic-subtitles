@@ -56,6 +56,24 @@ Antigravity CLI (agy): ...
 
 ---
 
+## Shared Subtitles (No Setup Needed)
+
+Ready-made translations live in [dynamic-subtitles-transcripts](https://github.com/Tybonsai/dynamic-subtitles-transcripts). The extension reads that repository directly, so these work with only the extension installed — no `agy` and no local server:
+
+- **This Page:** when the episode you're watching has shared subtitles, a **Shared Subtitles** card appears. Click **Play** to overlay them or **SRT** to download the file.
+- **Library:** shared subtitles are listed (marked *Shared*) alongside your own and can be searched by show, episode, or language.
+
+To share translations you've made, export them into a checkout of that repository, then commit and push it:
+
+```powershell
+git clone https://github.com/Tybonsai/dynamic-subtitles-transcripts ../dynamic-subtitles-transcripts
+python scripts/export_transcripts.py ../dynamic-subtitles-transcripts
+```
+
+Only `translations/` is exported; raw captures in `sources/` stay on your machine.
+
+---
+
 ## Zero Performance Hit & Perfect Timing
 
 - **Exact official timestamps:** Subtitles are parsed directly from the streaming platform's official TTML2 / WebVTT / JSON3 track and mapped 1:1 by cue ID — timestamps are never regenerated or altered by the LLM.
