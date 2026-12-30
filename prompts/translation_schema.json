@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "properties": {
+    "translations": {
+      "type": "array",
+      "description": "Translated subtitle cues in the exact same order and with the exact same IDs as the input cues.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Exact integer ID from the input cue."
+          },
+          "text": {
+            "type": "string",
+            "description": "Translated subtitle text in the target language."
+          }
+        },
+        "required": ["id", "text"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["translations"],
+  "additionalProperties": false
+}

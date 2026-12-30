@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+
+# Raw captured source subtitle files (keep translations/ and catalog.json tracked!)
+sources/
+
+# Runtime temp files
+.tmp/
